@@ -1,24 +1,45 @@
-"""Function decorators (Python's @ syntax). These are not yet the GoF Decorator pattern."""
+"""Function decorators for timing and retrying calls."""
 
 from __future__ import annotations
 
+from functools import wraps
+from time import perf_counter, sleep
 from typing import Callable, TypeVar
 
 T = TypeVar("T")
 
 
 def timed(func: Callable[..., T]) -> Callable[..., T]:
-    """Measure how long each call takes; keep the last duration (seconds) in ``wrapper.last_duration``.
+    """Store the duration of the latest call in seconds."""
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        start = perf_counter()
+        try:
+            return func(*args, **kwargs)
+        finally:
+            wrapper.last_duration = perf_counter() - start
 
-    TODO: implement. Keep the name and docstring of ``func`` (functools.wraps).
-    """
-    raise NotImplementedError
+    wrapper.last_duration = None
+    return wrapper
 
 
 def retry(times: int = 3, exceptions: tuple[type[BaseException], ...] = (Exception,), delay: float = 0.0):
-    """Call the function up to ``times`` times while it raises one of ``exceptions``.
+    """Call the function up to times times, retrying only the specified exceptions."""
+    if times < 1:
+        raise ValueError("At least one attempt is required")
 
-    The last exception is re-raised. Exceptions not in ``exceptions`` are not retried.
-    ``times < 1`` is a ValueError. TODO: implement (a decorator with arguments).
-    """
-    raise NotImplementedError
+    def decorate(func):
+        @wraps(func)
+        def wrapper(*args, **kwargs):
+            for attempt in range(1, times + 1):
+                try:
+                    return func(*args, **kwargs)
+                except exceptions:
+                    if attempt == times:
+                        raise
+                    if delay:
+                        sleep(delay)
+
+        return wrapper
+
+    return decorate

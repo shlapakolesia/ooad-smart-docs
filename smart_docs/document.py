@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sqlite3
 from abc import ABC, abstractmethod
 from pathlib import Path
+from time import perf_counter
 
 from smart_docs.ocr import OcrEngine
 
@@ -46,44 +48,62 @@ class ImageDocument(FileDocument):
 
 
 class DocumentDecorator(Document):
-    """Base decorator: forwards everything to the wrapped document. TODO: implement."""
+    """Forward document operations to the wrapped document."""
 
     def __init__(self, document: Document):
-        raise NotImplementedError
+        self._document = document
+
+    @property
+    def key(self) -> str:
+        return self._document.key
+
+    def parse(self) -> str:
+        return self._document.parse()
 
 
 class TimedDocument(DocumentDecorator):
-    """Measures how long parse() takes; keeps it in ``last_duration`` (seconds, None before the first call).
+    def __init__(self, document: Document):
+        super().__init__(document)
+        self.last_duration: float | None = None
 
-    TODO: implement.
-    """
+    def parse(self) -> str:
+        start = perf_counter()
+        try:
+            return super().parse()
+        finally:
+            self.last_duration = perf_counter() - start
 
 
 class SqliteCache:
-    """A key -> text cache in SQLite (":memory:" by default, or a file that survives restarts).
-
-    TODO: implement get(key) -> str | None, put(key, text), close().
-    """
+    """Store parsed text in memory or in a persistent SQLite file."""
 
     def __init__(self, path: str | Path = ":memory:"):
-        raise NotImplementedError
+        self._db = sqlite3.connect(path)
+        self._db.execute("CREATE TABLE IF NOT EXISTS documents (key TEXT PRIMARY KEY, text TEXT NOT NULL)")
 
     def get(self, key: str) -> str | None:
-        raise NotImplementedError
+        row = self._db.execute("SELECT text FROM documents WHERE key = ?", (key,)).fetchone()
+        return row[0] if row is not None else None
 
     def put(self, key: str, text: str) -> None:
-        raise NotImplementedError
+        with self._db:
+            self._db.execute("INSERT OR REPLACE INTO documents (key, text) VALUES (?, ?)", (key, text))
 
     def close(self) -> None:
-        raise NotImplementedError
+        self._db.close()
 
 
 class CachedDocument(DocumentDecorator):
-    """Looks in the cache first (by ``key``); parses and stores only on a miss.
-
-    After parse(), ``hit`` is True if the text came from the cache, False if it was parsed.
-    TODO: implement.
-    """
-
     def __init__(self, document: Document, cache: SqliteCache):
-        raise NotImplementedError
+        super().__init__(document)
+        self._cache = cache
+        self.hit: bool | None = None
+
+    def parse(self) -> str:
+        key = self.key
+        text = self._cache.get(key)
+        self.hit = text is not None
+        if text is None:
+            text = super().parse()
+            self._cache.put(key, text)
+        return text
